@@ -1,0 +1,47 @@
+{
+  "name": "CGCS2000_3度带换带(117转120)",
+  "description": "同椭球 3° 带 L0=117° 与 L0=120° 之间平面坐标直接换带",
+  "src_coord_type": "XYH",
+  "dst_coord_type": "XYH",
+  "src_ellipsoid": {
+    "name": "CGCS2000",
+    "a": 6378137.0,
+    "rf": 298.257222101
+  },
+  "dst_ellipsoid": {
+    "name": "CGCS2000",
+    "a": 6378137.0,
+    "rf": 298.257222101
+  },
+  "src_projection": {
+    "ellipsoid": {
+      "name": "CGCS2000",
+      "a": 6378137.0,
+      "rf": 298.257222101
+    },
+    "central_meridian_deg": 117.0,
+    "false_easting": 500000.0,
+    "false_northing": 0.0,
+    "scale_factor": 1.0,
+    "zone_width": 3,
+    "include_zone_number": false
+  },
+  "dst_projection": {
+    "ellipsoid": {
+      "name": "CGCS2000",
+      "a": 6378137.0,
+      "rf": 298.257222101
+    },
+    "central_meridian_deg": 120.0,
+    "false_easting": 500000.0,
+    "false_northing": 0.0,
+    "scale_factor": 1.0,
+    "zone_width": 3,
+    "include_zone_number": false
+  },
+  "seven_param": null,
+  "seven_param_inverse": false,
+  "four_param": null,
+  "four_param_inverse": false,
+  "height_fit": null
+}

@@ -1,0 +1,44 @@
+{
+  "name": "WGS84转北京54_佛山示例(七参数)",
+  "description": "基于 CooRD MG 2.0 佛山 4 控制点求得的 WGS84 -> 北京54 布尔莎七参数方案",
+  "src_coord_type": "BLH",
+  "dst_coord_type": "XYH",
+  "src_ellipsoid": {
+    "name": "WGS84",
+    "a": 6378137.0,
+    "rf": 298.257223563
+  },
+  "dst_ellipsoid": {
+    "name": "BEIJING54",
+    "a": 6378245.0,
+    "rf": 298.3
+  },
+  "src_projection": null,
+  "dst_projection": {
+    "ellipsoid": {
+      "name": "BEIJING54",
+      "a": 6378245.0,
+      "rf": 298.3
+    },
+    "central_meridian_deg": 114.0,
+    "false_easting": 500000.0,
+    "false_northing": 0.0,
+    "scale_factor": 1.0,
+    "zone_width": 3,
+    "include_zone_number": false
+  },
+  "seven_param": {
+    "dx": 240.54656656190647,
+    "dy": 175.37500547941994,
+    "dz": 193.35789222872143,
+    "rx": -3.3125344188217722,
+    "ry": -3.354668962789995,
+    "rz": 7.460548543657328,
+    "m_ppm": -3.4237502859468805,
+    "convention": "position_vector"
+  },
+  "seven_param_inverse": false,
+  "four_param": null,
+  "four_param_inverse": false,
+  "height_fit": null
+}

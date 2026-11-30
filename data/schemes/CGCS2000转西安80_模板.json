@@ -1,0 +1,44 @@
+{
+  "name": "CGCS2000转西安80_模板",
+  "description": "CGCS2000 经纬度转换至西安80 3°带平面坐标模板（使用前请在参数求解页解算七参数）",
+  "src_coord_type": "BLH",
+  "dst_coord_type": "XYH",
+  "src_ellipsoid": {
+    "name": "CGCS2000",
+    "a": 6378137.0,
+    "rf": 298.257222101
+  },
+  "dst_ellipsoid": {
+    "name": "XIAN80",
+    "a": 6378140.0,
+    "rf": 298.257
+  },
+  "src_projection": null,
+  "dst_projection": {
+    "ellipsoid": {
+      "name": "XIAN80",
+      "a": 6378140.0,
+      "rf": 298.257
+    },
+    "central_meridian_deg": 117.0,
+    "false_easting": 500000.0,
+    "false_northing": 0.0,
+    "scale_factor": 1.0,
+    "zone_width": 3,
+    "include_zone_number": false
+  },
+  "seven_param": {
+    "dx": 0.0,
+    "dy": 0.0,
+    "dz": 0.0,
+    "rx": 0.0,
+    "ry": 0.0,
+    "rz": 0.0,
+    "m_ppm": 0.0,
+    "convention": "position_vector"
+  },
+  "seven_param_inverse": false,
+  "four_param": null,
+  "four_param_inverse": false,
+  "height_fit": null
+}

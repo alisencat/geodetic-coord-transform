@@ -16,3 +16,9 @@ venv/
 .idea/
 .DS_Store
 Thumbs.db
+
+# 本地构建临时目录与运行时用户配置
+_build_tmp/
+_dist_tmp/
+user_data/
+data/settings.json

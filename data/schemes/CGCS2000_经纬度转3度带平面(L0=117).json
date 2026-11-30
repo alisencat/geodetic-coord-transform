@@ -1,0 +1,35 @@
+{
+  "name": "CGCS2000_经纬度转3度带平面(L0=117)",
+  "description": "国家 2000 经纬度投影至 3° 带 L0=117° 标准高斯平面（假东 500000）",
+  "src_coord_type": "BLH",
+  "dst_coord_type": "XYH",
+  "src_ellipsoid": {
+    "name": "CGCS2000",
+    "a": 6378137.0,
+    "rf": 298.257222101
+  },
+  "dst_ellipsoid": {
+    "name": "CGCS2000",
+    "a": 6378137.0,
+    "rf": 298.257222101
+  },
+  "src_projection": null,
+  "dst_projection": {
+    "ellipsoid": {
+      "name": "CGCS2000",
+      "a": 6378137.0,
+      "rf": 298.257222101
+    },
+    "central_meridian_deg": 117.0,
+    "false_easting": 500000.0,
+    "false_northing": 0.0,
+    "scale_factor": 1.0,
+    "zone_width": 3,
+    "include_zone_number": false
+  },
+  "seven_param": null,
+  "seven_param_inverse": false,
+  "four_param": null,
+  "four_param_inverse": false,
+  "height_fit": null
+}
