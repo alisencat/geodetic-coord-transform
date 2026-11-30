@@ -27,6 +27,16 @@
 
 ---
 
+## 界面预览
+
+### ① 单点转换与投影参数工作台
+![单点转换工作台](docs/images/ui_single.png)
+
+### ② 工程方案库管理
+![工程方案库](docs/images/ui_schemes.png)
+
+---
+
 ## 目录结构
 
 - `main.py`：程序主入口（支持 `--self-check` 无界面全项精度与万点性能自检）
