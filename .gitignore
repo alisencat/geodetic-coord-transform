@@ -1,0 +1,18 @@
+# Python 缓存与编译产物
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# 打包发布目录
+build/
+dist/
+*.spec
+
+# 虚拟环境与 IDE 配置
+.venv/
+venv/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
