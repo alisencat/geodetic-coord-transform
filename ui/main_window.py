@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from io_handlers import SchemeStore, SettingsStore
 
 from .page_batch import PageBatch
+from .page_field_hub import PageFieldHub
 from .page_meridian import PageMeridian
 from .page_scheme import PageScheme
 from .page_single import PageSingle
@@ -43,7 +44,7 @@ class MainWindow(QMainWindow):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("GeoCoord Pro — 测绘坐标转换工具（CGCS2000 / 西安80 / 北京54 / WGS84）")
+        self.setWindowTitle("GeoCoord Pro v2.0 — 测绘坐标转换与外业快转工具（CGCS2000 / 西安80 / 北京54 / WGS84）")
         self.resize(1220, 820)
         self._is_dark = False
         self.store = SchemeStore(scheme_dir)
@@ -82,6 +83,7 @@ class MainWindow(QMainWindow):
             "③ 参数求解与残差",
             "④ 子午线与网图坐标",
             "⑤ 工程方案库",
+            "⑥ 外业快转(奥维/CASS)",
         ]
         self.nav_buttons: list[QPushButton] = []
         for idx, text in enumerate(nav_labels):
@@ -121,12 +123,14 @@ class MainWindow(QMainWindow):
         self.page_solver = PageSolver(self.scheme_bar)
         self.page_meridian = PageMeridian(self.scheme_bar)
         self.page_scheme = PageScheme(self.store, self.scheme_bar)
+        self.page_field_hub = PageFieldHub(self.scheme_bar)
 
         self.stack.addWidget(self.page_single)
         self.stack.addWidget(self.page_batch)
         self.stack.addWidget(self.page_solver)
         self.stack.addWidget(self.page_meridian)
         self.stack.addWidget(self.page_scheme)
+        self.stack.addWidget(self.page_field_hub)
         content_v.addWidget(self.stack, 1)
         main_h.addWidget(content_w, 1)
 

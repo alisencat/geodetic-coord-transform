@@ -1,6 +1,7 @@
 """
 高程异常拟合模块（用于大地高 H 与正常高 h 之间局部改正）。
 支持常数平移、平面拟合（>=3点）、二次曲面拟合（>=6点），并通过坐标中心化与归一化防止病态矩阵。
+采用纯标准库最小二乘引擎，零 NumPy 运行时依赖。
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Sequence
 
-import numpy as np
+from .linalg_lite import solve_least_squares
 
 
 @dataclass(frozen=True)
@@ -95,16 +96,16 @@ def solve_height_fit(
     根据公共水准点求解高程拟合参数。
     dh_values 为目标高程与源高程之差 (H_dst - H_src)。
     """
-    xy_arr = np.asarray(xy_points, dtype=float)
-    dh_arr = np.asarray(dh_values, dtype=float)
-    if xy_arr.ndim != 2 or xy_arr.shape[1] != 2 or len(xy_arr) != len(dh_arr):
+    xy_list = [(float(p[0]), float(p[1])) for p in xy_points]
+    dh_list = [float(v) for v in dh_values]
+    if len(xy_list) != len(dh_list) or len(xy_list) == 0:
         raise ValueError("xy_points 必须为 (N, 2) 且与 dh_values 长度一致")
 
     min_pts = {"constant": 1, "plane": 3, "quadratic": 6}
     if mode not in min_pts:
         raise ValueError(f"不支持的高程拟合模式: {mode}")
 
-    n = len(xy_arr)
+    n = len(xy_list)
     if enabled_mask is None:
         mask = [True] * n
     else:
@@ -116,31 +117,29 @@ def solve_height_fit(
     if len(idx_used) < min_pts[mode]:
         raise ValueError(f"{mode} 高程拟合至少需要 {min_pts[mode]} 个启用点")
 
-    used_xy = xy_arr[idx_used]
-    x0 = float(np.mean(used_xy[:, 0]))
-    y0 = float(np.mean(used_xy[:, 1]))
-    span = max(float(np.ptp(used_xy[:, 0])), float(np.ptp(used_xy[:, 1])), 1.0)
+    used_xs = [xy_list[i][0] for i in idx_used]
+    used_ys = [xy_list[i][1] for i in idx_used]
+    x0 = sum(used_xs) / len(used_xs)
+    y0 = sum(used_ys) / len(used_ys)
+    span = max(max(used_xs) - min(used_xs), max(used_ys) - min(used_ys), 1.0)
 
-    mat_a = np.asarray(
-        [_design_row((float(xy_arr[i, 0]) - x0) / span, (float(xy_arr[i, 1]) - y0) / span, mode) for i in idx_used],
-        dtype=float,
-    )
-    vec_l = dh_arr[idx_used]
-    sol, _, _, _ = np.linalg.lstsq(mat_a, vec_l, rcond=None)
+    mat_a = [_design_row((xy_list[i][0] - x0) / span, (xy_list[i][1] - y0) / span, mode) for i in idx_used]
+    vec_l = [dh_list[i] for i in idx_used]
+    sol = solve_least_squares(mat_a, vec_l)
 
     param = HeightFitParam(
         mode=mode,
         x0=x0,
         y0=y0,
         scale_xy=span,
-        coeffs=tuple(float(c) for c in sol),
+        coeffs=tuple(sol),
     )
 
     residuals: list[HeightResidual] = []
     sq_h = []
-    for idx, (pt, dh, used) in enumerate(zip(xy_arr, dh_arr, mask)):
-        pred = apply_height_fit(float(pt[0]), float(pt[1]), param)
-        vh = float(dh) - pred
+    for idx, (pt, dh, used) in enumerate(zip(xy_list, dh_list, mask)):
+        pred = apply_height_fit(pt[0], pt[1], param)
+        vh = dh - pred
         residuals.append(HeightResidual(index=idx, used=used, vh=vh))
         if used:
             sq_h.append(vh * vh)

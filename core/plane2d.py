@@ -1,6 +1,6 @@
 """
 平面四参数相似变换与求解模块（适用于地方独立坐标系/城建坐标系 <-> 标准高斯平面坐标）。
-坐标严格约定为 (X_north, Y_east)。
+坐标严格约定为 (X_north, Y_east)。采用纯标准库最小二乘引擎，零 NumPy 运行时依赖。
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Sequence
 
-import numpy as np
+from .linalg_lite import solve_least_squares
 
 
 ARCSEC_TO_RAD = math.pi / (180.0 * 3600.0)
@@ -103,12 +103,12 @@ def solve_four_param(
     最小二乘法求解平面四参数（至少需要 2 个不重合启用控制点）。
     注意：对坐标先做局部中心化以避免大数（300万米北坐标）导致法方程条件数恶化，再还原原始原点平移参数。
     """
-    src_arr = np.asarray(src_xy, dtype=float)
-    dst_arr = np.asarray(dst_xy, dtype=float)
-    if src_arr.ndim != 2 or src_arr.shape != dst_arr.shape or src_arr.shape[1] != 2:
+    src_list = [(float(p[0]), float(p[1])) for p in src_xy]
+    dst_list = [(float(p[0]), float(p[1])) for p in dst_xy]
+    if len(src_list) != len(dst_list) or len(src_list) == 0:
         raise ValueError("平面控制点数组必须为同形状的 (N, 2)")
 
-    n = len(src_arr)
+    n = len(src_list)
     if enabled_mask is None:
         mask = [True] * n
     else:
@@ -121,42 +121,41 @@ def solve_four_param(
         raise ValueError("求解平面四参数至少需要 2 个启用控制点")
 
     # 中心化以提高数值稳定性
-    s_mean = np.mean(src_arr[idx_used], axis=0)
-    d_mean = np.mean(dst_arr[idx_used], axis=0)
+    cnt_f = float(len(idx_used))
+    s_mean_x = sum(src_list[i][0] for i in idx_used) / cnt_f
+    s_mean_y = sum(src_list[i][1] for i in idx_used) / cnt_f
+    d_mean_x = sum(dst_list[i][0] for i in idx_used) / cnt_f
+    d_mean_y = sum(dst_list[i][1] for i in idx_used) / cnt_f
 
-    rows_a = []
-    rows_l = []
+    rows_a: list[list[float]] = []
+    rows_l: list[float] = []
     for i in idx_used:
-        xs = float(src_arr[i, 0] - s_mean[0])
-        ys = float(src_arr[i, 1] - s_mean[1])
-        xd = float(dst_arr[i, 0] - d_mean[0])
-        yd = float(dst_arr[i, 1] - d_mean[1])
+        xs = src_list[i][0] - s_mean_x
+        ys = src_list[i][1] - s_mean_y
+        xd = dst_list[i][0] - d_mean_x
+        yd = dst_list[i][1] - d_mean_y
         rows_a.append([1.0, 0.0, xs, -ys])
         rows_a.append([0.0, 1.0, ys, xs])
         rows_l.extend([xd, yd])
 
-    mat_a = np.asarray(rows_a, dtype=float)
-    vec_l = np.asarray(rows_l, dtype=float)
-    sol, _, _, _ = np.linalg.lstsq(mat_a, vec_l, rcond=None)
-
-    tx_c, ty_c, c, d = [float(v) for v in sol]
+    tx_c, ty_c, c, d = solve_least_squares(rows_a, rows_l)
     scale = math.hypot(c, d)
     if scale < 1e-12:
         raise ValueError("求解失败：控制点可能退化或共点")
     alpha_rad = math.atan2(d, c)
 
     # 还原回未中心化的 dx, dy
-    dx = float(d_mean[0]) + tx_c - (c * float(s_mean[0]) - d * float(s_mean[1]))
-    dy = float(d_mean[1]) + ty_c - (d * float(s_mean[0]) + c * float(s_mean[1]))
+    dx = d_mean_x + tx_c - (c * s_mean_x - d * s_mean_y)
+    dy = d_mean_y + ty_c - (d * s_mean_x + c * s_mean_y)
 
     param = FourParam(dx=dx, dy=dy, alpha_sec=alpha_rad * RAD_TO_ARCSEC, scale=scale)
 
     residuals: list[PointResidual2D] = []
     sq_x, sq_y = [], []
-    for idx, (sp, dp, used) in enumerate(zip(src_arr, dst_arr, mask)):
-        px, py = apply_four_param(float(sp[0]), float(sp[1]), param)
-        vx = float(dp[0]) - px
-        vy = float(dp[1]) - py
+    for idx, (sp, dp, used) in enumerate(zip(src_list, dst_list, mask)):
+        px, py = apply_four_param(sp[0], sp[1], param)
+        vx = dp[0] - px
+        vy = dp[1] - py
         vp = math.hypot(vx, vy)
         residuals.append(PointResidual2D(index=idx, used=used, vx=vx, vy=vy, vp=vp))
         if used:

@@ -12,8 +12,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
 
-import openpyxl
-
 from core.angle import format_dd, format_dms, parse_angle
 
 
@@ -194,7 +192,9 @@ def parse_text_points(text: str, preset_key: str) -> ParseResult:
 
 
 def read_excel_points(path: str | Path, preset_key: str) -> ParseResult:
-    """读取 Excel (.xlsx) 第一张工作表中的批量坐标。"""
+    """读取 Excel (.xlsx) 第一张工作表中的批量坐标（按需延迟导入 openpyxl）。"""
+    import openpyxl
+
     if preset_key not in INPUT_PRESETS:
         raise KeyError(f"未知的输入格式预设: {preset_key}")
     _, coord_type, mapping = INPUT_PRESETS[preset_key]
@@ -238,13 +238,19 @@ def format_point_fields(
     return f"{row.c1:.{plane_decimals}f}", f"{row.c2:.{plane_decimals}f}", f"{row.c3:.{plane_decimals}f}"
 
 
-def export_cass_dat(path: str | Path, rows: Sequence[PointRow], decimals: int = 3) -> None:
-    """严格按照南方 CASS .dat 格式导出：点名,编码,东坐标Y,北坐标X,高程H。"""
+def export_cass_dat(
+    path: str | Path,
+    rows: Sequence[PointRow],
+    decimals: int = 3,
+    encoding: str = "gb18030",
+) -> None:
+    """严格按照南方 CASS .dat 格式导出：点名,编码,东坐标Y,北坐标X,高程H（默认 GB18030/GBK 无 BOM + CRLF）。"""
     lines = [
         f"{r.name},{r.code},{r.c2:.{decimals}f},{r.c1:.{decimals}f},{r.c3:.{decimals}f}"
         for r in rows
     ]
-    Path(path).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    text = "\r\n".join(lines) + ("\r\n" if lines else "")
+    Path(path).write_bytes(text.encode(encoding, errors="replace"))
 
 
 def _headers_for_coord_type(coord_type: str) -> list[str]:
@@ -280,7 +286,9 @@ def export_excel(
     plane_decimals: int = 3,
     dms_decimals: int = 4,
 ) -> None:
-    """导出格式化 Excel (.xlsx) 表格。"""
+    """导出格式化 Excel (.xlsx) 表格（按需延迟导入 openpyxl）。"""
+    import openpyxl
+
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "坐标转换结果"

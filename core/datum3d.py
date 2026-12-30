@@ -1,17 +1,18 @@
 """
 三维大地坐标与空间直角坐标转换模块（BLH <-> XYZ）、三参数、布尔莎七参数（线性与严密正交）及莫洛金斯基公式。
 显式支持位置矢量法（Position Vector / EPSG:9606）与坐标框架法（Coordinate Frame / EPSG:9607）。
+采用纯标准库双精度矩阵引擎，零 NumPy 运行时依赖。
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Sequence
 
-import numpy as np
-
 from .ellipsoid import Ellipsoid
+from .linalg_lite import Mat3, invert_3x3, matmul_3x3, solve_least_squares, transpose_3x3
 
 
 D2R = math.pi / 180.0
@@ -61,19 +62,19 @@ def xyz_to_blh(x: float, y: float, z: float, ell: Ellipsoid) -> tuple[float, flo
     return b * R2D, l * R2D, h
 
 
-def _rx(a: float) -> np.ndarray:
+def _rx(a: float) -> Mat3:
     c, s = math.cos(a), math.sin(a)
-    return np.array([[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]], dtype=float)
+    return ((1.0, 0.0, 0.0), (0.0, c, -s), (0.0, s, c))
 
 
-def _ry(a: float) -> np.ndarray:
+def _ry(a: float) -> Mat3:
     c, s = math.cos(a), math.sin(a)
-    return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]], dtype=float)
+    return ((c, 0.0, s), (0.0, 1.0, 0.0), (-s, 0.0, c))
 
 
-def _rz(a: float) -> np.ndarray:
+def _rz(a: float) -> Mat3:
     c, s = math.cos(a), math.sin(a)
-    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=float)
+    return ((c, -s, 0.0), (s, c, 0.0), (0.0, 0.0, 1.0))
 
 
 @dataclass(frozen=True)
@@ -101,9 +102,9 @@ class SevenParam:
         if self.convention not in ("position_vector", "coordinate_frame"):
             raise ValueError(f"不支持的旋转符号约定: {self.convention}")
 
-    def rotation_matrix(self) -> np.ndarray:
+    def rotation_matrix(self) -> Mat3:
         """
-        构造旋转矩阵 R。
+        构造 3x3 旋转矩阵 R。
         - 线性小角矩阵（exact_rotation=False）：R_PV = [[1, -ez, ey], [ez, 1, -ex], [-ey, ex, 1]]；
         - 严密正交矩阵（exact_rotation=True）：R_PV = Rx(ex) @ Ry(ey) @ Rz(ez)（与 PROJ +exact 完全一致）；
         坐标框架法均为对应位置矢量矩阵的转置。
@@ -112,14 +113,14 @@ class SevenParam:
         ey = self.ry * ARCSEC_TO_RAD
         ez = self.rz * ARCSEC_TO_RAD
         if self.exact_rotation:
-            r_pv = _rx(ex) @ _ry(ey) @ _rz(ez)
+            r_pv = matmul_3x3(matmul_3x3(_rx(ex), _ry(ey)), _rz(ez))
         else:
-            r_pv = np.array([
-                [1.0, -ez, ey],
-                [ez, 1.0, -ex],
-                [-ey, ex, 1.0],
-            ], dtype=float)
-        return r_pv if self.convention == "position_vector" else r_pv.T
+            r_pv = (
+                (1.0, -ez, ey),
+                (ez, 1.0, -ex),
+                (-ey, ex, 1.0),
+            )
+        return r_pv if self.convention == "position_vector" else transpose_3x3(r_pv)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -149,9 +150,38 @@ class SevenParam:
         )
 
 
+@lru_cache(maxsize=128)
+def _compiled_seven_param(
+    param: SevenParam,
+) -> tuple[
+    tuple[float, float, float, float, float, float, float, float, float],
+    tuple[float, float, float, float, float, float, float, float, float],
+]:
+    """预计算并缓存缩放后的正算 3x3 矩阵与闭式精确反算逆矩阵，消除逐点转换的对象分配开销。"""
+    scale = 1.0 + param.m_ppm * 1e-6
+    rot = param.rotation_matrix()
+    fwd: Mat3 = (
+        (scale * rot[0][0], scale * rot[0][1], scale * rot[0][2]),
+        (scale * rot[1][0], scale * rot[1][1], scale * rot[1][2]),
+        (scale * rot[2][0], scale * rot[2][1], scale * rot[2][2]),
+    )
+    inv = invert_3x3(fwd)
+    f_flat = (
+        fwd[0][0], fwd[0][1], fwd[0][2],
+        fwd[1][0], fwd[1][1], fwd[1][2],
+        fwd[2][0], fwd[2][1], fwd[2][2],
+    )
+    i_flat = (
+        inv[0][0], inv[0][1], inv[0][2],
+        inv[1][0], inv[1][1], inv[1][2],
+        inv[2][0], inv[2][1], inv[2][2],
+    )
+    return f_flat, i_flat
+
+
 @dataclass
 class PointResidual3D:
-    """三维转换控制点残差。"""
+    """三维公共点平差残差。"""
 
     index: int
     used: bool
@@ -163,7 +193,7 @@ class PointResidual3D:
 
 @dataclass
 class SolveReport3D:
-    """三参数/七参数平差求解报告。"""
+    """七参数/三参数平差精度报告。"""
 
     rms_x: float
     rms_y: float
@@ -176,22 +206,32 @@ class SolveReport3D:
 
 def apply_seven_param(x: float, y: float, z: float, param: SevenParam) -> tuple[float, float, float]:
     """应用七参数正算：X_dst = T + (1 + m * 1e-6) * R * X_src。"""
-    scale = 1.0 + param.m_ppm * 1e-6
-    rot = param.rotation_matrix()
-    vec = np.array([x, y, z], dtype=float)
-    t = np.array([param.dx, param.dy, param.dz], dtype=float)
-    res = t + scale * (rot @ vec)
-    return float(res[0]), float(res[1]), float(res[2])
+    (f00, f01, f02, f10, f11, f12, f20, f21, f22), _ = _compiled_seven_param(param)
+    return (
+        param.dx + f00 * x + f01 * y + f02 * z,
+        param.dy + f10 * x + f11 * y + f12 * z,
+        param.dz + f20 * x + f21 * y + f22 * z,
+    )
 
 
 def apply_seven_param_inverse(x: float, y: float, z: float, param: SevenParam) -> tuple[float, float, float]:
-    """应用七参数严格反算（基于矩阵求解，保证正反算完全可逆闭环）。"""
-    scale = 1.0 + param.m_ppm * 1e-6
-    rot = param.rotation_matrix()
-    vec = np.array([x, y, z], dtype=float)
-    t = np.array([param.dx, param.dy, param.dz], dtype=float)
-    res = np.linalg.solve(scale * rot, vec - t)
-    return float(res[0]), float(res[1]), float(res[2])
+    """应用七参数严格反算（闭式 3x3 逆矩阵 + 一步残差精化，保证亚纳米级可逆闭环）。"""
+    (f00, f01, f02, f10, f11, f12, f20, f21, f22), (i00, i01, i02, i10, i11, i12, i20, i21, i22) = _compiled_seven_param(param)
+    ux = x - param.dx
+    uy = y - param.dy
+    uz = z - param.dz
+    x0 = i00 * ux + i01 * uy + i02 * uz
+    y0 = i10 * ux + i11 * uy + i12 * uz
+    z0 = i20 * ux + i21 * uy + i22 * uz
+    # 一步迭代精化消除大坐标（~5e6 m）最后 1 ULP 舍入误差
+    rx = ux - (f00 * x0 + f01 * y0 + f02 * z0)
+    ry = uy - (f10 * x0 + f11 * y0 + f12 * z0)
+    rz = uz - (f20 * x0 + f21 * y0 + f22 * z0)
+    return (
+        x0 + i00 * rx + i01 * ry + i02 * rz,
+        y0 + i10 * rx + i11 * ry + i12 * rz,
+        z0 + i20 * rx + i21 * ry + i22 * rz,
+    )
 
 
 def molodensky_transform(
@@ -210,8 +250,10 @@ def molodensky_transform(
     """
     b = lat_deg * D2R
     l = lon_deg * D2R
-    sb, cb = math.sin(b), math.cos(b)
-    sl, cl = math.sin(l), math.cos(l)
+    sb = math.sin(b)
+    cb = math.cos(b)
+    sl = math.sin(l)
+    cl = math.cos(l)
 
     a = src_ell.a
     f = src_ell.f
@@ -254,19 +296,30 @@ def _normalize_mask(n: int, enabled_mask: Sequence[bool] | None) -> list[bool]:
     return [bool(x) for x in enabled_mask]
 
 
+def _validate_xyz_pairs(
+    src_xyz: Sequence[tuple[float, float, float]],
+    dst_xyz: Sequence[tuple[float, float, float]],
+) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float]]]:
+    src_list = [(float(p[0]), float(p[1]), float(p[2])) for p in src_xyz]
+    dst_list = [(float(p[0]), float(p[1]), float(p[2])) for p in dst_xyz]
+    if len(src_list) != len(dst_list) or len(src_list) == 0:
+        raise ValueError("控制点坐标数组必须为同形状的 (N, 3)")
+    return src_list, dst_list
+
+
 def _build_report_3d(
-    src_arr: np.ndarray,
-    dst_arr: np.ndarray,
+    src_list: Sequence[tuple[float, float, float]],
+    dst_list: Sequence[tuple[float, float, float]],
     param: SevenParam,
     mask: list[bool],
 ) -> SolveReport3D:
     residuals: list[PointResidual3D] = []
     used_sq_x, used_sq_y, used_sq_z = [], [], []
-    for idx, (s_pt, d_pt, used) in enumerate(zip(src_arr, dst_arr, mask)):
-        px, py, pz = apply_seven_param(float(s_pt[0]), float(s_pt[1]), float(s_pt[2]), param)
-        vx = float(d_pt[0]) - px
-        vy = float(d_pt[1]) - py
-        vz = float(d_pt[2]) - pz
+    for idx, (s_pt, d_pt, used) in enumerate(zip(src_list, dst_list, mask)):
+        px, py, pz = apply_seven_param(s_pt[0], s_pt[1], s_pt[2], param)
+        vx = d_pt[0] - px
+        vy = d_pt[1] - py
+        vz = d_pt[2] - pz
         v3d = math.sqrt(vx * vx + vy * vy + vz * vz)
         residuals.append(PointResidual3D(index=idx, used=used, vx=vx, vy=vy, vz=vz, v3d=v3d))
         if used:
@@ -285,7 +338,7 @@ def _build_report_3d(
         rms_z=rms_z,
         rms_3d=rms_3d,
         used_count=cnt,
-        total_count=len(src_arr),
+        total_count=len(src_list),
         residuals=residuals,
     )
 
@@ -296,28 +349,27 @@ def solve_three_param(
     enabled_mask: Sequence[bool] | None = None,
 ) -> tuple[SevenParam, SolveReport3D]:
     """求解空间平移三参数（至少需要 1 个启用公共点）。"""
-    src_arr = np.asarray(src_xyz, dtype=float)
-    dst_arr = np.asarray(dst_xyz, dtype=float)
-    if src_arr.ndim != 2 or src_arr.shape != dst_arr.shape or src_arr.shape[1] != 3:
-        raise ValueError("控制点坐标数组必须为同形状的 (N, 3)")
-    mask = _normalize_mask(len(src_arr), enabled_mask)
+    src_list, dst_list = _validate_xyz_pairs(src_xyz, dst_xyz)
+    mask = _normalize_mask(len(src_list), enabled_mask)
     idx_used = [i for i, u in enumerate(mask) if u]
     if len(idx_used) < 1:
         raise ValueError("求解三参数至少需要 1 个启用控制点")
 
-    diff = dst_arr[idx_used] - src_arr[idx_used]
-    mean_d = np.mean(diff, axis=0)
-    param = SevenParam(dx=float(mean_d[0]), dy=float(mean_d[1]), dz=float(mean_d[2]))
-    return param, _build_report_3d(src_arr, dst_arr, param, mask)
+    cnt = float(len(idx_used))
+    mean_dx = sum(dst_list[i][0] - src_list[i][0] for i in idx_used) / cnt
+    mean_dy = sum(dst_list[i][1] - src_list[i][1] for i in idx_used) / cnt
+    mean_dz = sum(dst_list[i][2] - src_list[i][2] for i in idx_used) / cnt
+    param = SevenParam(dx=mean_dx, dy=mean_dy, dz=mean_dz)
+    return param, _build_report_3d(src_list, dst_list, param, mask)
 
 
 def _refine_seven_param_exact(
-    src_used: np.ndarray,
-    dst_used: np.ndarray,
+    src_used: Sequence[tuple[float, float, float]],
+    dst_used: Sequence[tuple[float, float, float]],
     init_param: SevenParam,
 ) -> SevenParam:
     """使用高斯-牛顿数值雅可比迭代求解严密正交七参数，消除大角度旋转非线性误差。"""
-    theta = np.array([
+    theta = [
         init_param.dx,
         init_param.dy,
         init_param.dz,
@@ -325,48 +377,53 @@ def _refine_seven_param_exact(
         init_param.ry,
         init_param.rz,
         init_param.m_ppm,
-    ], dtype=float)
+    ]
 
-    def eval_res(th: np.ndarray) -> np.ndarray:
+    def eval_res(th: list[float]) -> list[float]:
         p = SevenParam(
-            dx=float(th[0]),
-            dy=float(th[1]),
-            dz=float(th[2]),
-            rx=float(th[3]),
-            ry=float(th[4]),
-            rz=float(th[5]),
-            m_ppm=float(th[6]),
+            dx=th[0],
+            dy=th[1],
+            dz=th[2],
+            rx=th[3],
+            ry=th[4],
+            rz=th[5],
+            m_ppm=th[6],
             convention=init_param.convention,
             exact_rotation=True,
         )
-        scale = 1.0 + p.m_ppm * 1e-6
-        rot = p.rotation_matrix()
-        t = np.array([p.dx, p.dy, p.dz], dtype=float)
-        pred = (scale * (src_used @ rot.T)) + t
-        return (dst_used - pred).reshape(-1)
+        res: list[float] = []
+        for s_pt, d_pt in zip(src_used, dst_used):
+            px, py, pz = apply_seven_param(s_pt[0], s_pt[1], s_pt[2], p)
+            res.extend((d_pt[0] - px, d_pt[1] - py, d_pt[2] - pz))
+        return res
 
-    steps = np.array([1e-5, 1e-5, 1e-5, 1e-4, 1e-4, 1e-4, 1e-4], dtype=float)
+    steps = (1e-5, 1e-5, 1e-5, 1e-4, 1e-4, 1e-4, 1e-4)
     for _ in range(15):
         r0 = eval_res(theta)
-        jac = np.zeros((len(r0), 7), dtype=float)
+        m_rows = len(r0)
+        # 观测方程 pred(th) = dst => r0 = dst - pred => J_pred * dth = r0，故 -jac = J_pred
+        neg_jac = [[0.0] * 7 for _ in range(m_rows)]
         for j in range(7):
-            tp = theta.copy()
+            tp = list(theta)
             tp[j] += steps[j]
-            jac[:, j] = (eval_res(tp) - r0) / steps[j]
-        # 观测方程 pred(th) = dst => r0 = dst - pred => J_pred * dth = r0, 而 jac = d(dst-pred)/dth = -J_pred
-        dth, _, _, _ = np.linalg.lstsq(-jac, r0, rcond=None)
-        theta += dth
-        if np.max(np.abs(dth[:3])) < 1e-9 and np.max(np.abs(dth[3:])) < 1e-9:
+            r_p = eval_res(tp)
+            inv_step = 1.0 / steps[j]
+            for i in range(m_rows):
+                neg_jac[i][j] = -(r_p[i] - r0[i]) * inv_step
+        dth = solve_least_squares(neg_jac, r0)
+        for j in range(7):
+            theta[j] += dth[j]
+        if max(abs(dth[0]), abs(dth[1]), abs(dth[2])) < 1e-9 and max(abs(x) for x in dth[3:]) < 1e-9:
             break
 
     return SevenParam(
-        dx=float(theta[0]),
-        dy=float(theta[1]),
-        dz=float(theta[2]),
-        rx=float(theta[3]),
-        ry=float(theta[4]),
-        rz=float(theta[5]),
-        m_ppm=float(theta[6]),
+        dx=theta[0],
+        dy=theta[1],
+        dz=theta[2],
+        rx=theta[3],
+        ry=theta[4],
+        rz=theta[5],
+        m_ppm=theta[6],
         convention=init_param.convention,
         exact_rotation=True,
     )
@@ -386,41 +443,35 @@ def solve_seven_param(
     if convention not in ("position_vector", "coordinate_frame"):
         raise ValueError(f"不支持的旋转符号约定: {convention}")
 
-    src_arr = np.asarray(src_xyz, dtype=float)
-    dst_arr = np.asarray(dst_xyz, dtype=float)
-    if src_arr.ndim != 2 or src_arr.shape != dst_arr.shape or src_arr.shape[1] != 3:
-        raise ValueError("控制点坐标数组必须为同形状的 (N, 3)")
-
-    mask = _normalize_mask(len(src_arr), enabled_mask)
+    src_list, dst_list = _validate_xyz_pairs(src_xyz, dst_xyz)
+    mask = _normalize_mask(len(src_list), enabled_mask)
     idx_used = [i for i, u in enumerate(mask) if u]
     if len(idx_used) < 3:
         raise ValueError("求解七参数至少需要 3 个启用控制点")
 
     sgn = 1.0 if convention == "position_vector" else -1.0
-    rows_a = []
-    rows_l = []
+    rows_a: list[list[float]] = []
+    rows_l: list[float] = []
     for i in idx_used:
-        xs, ys, zs = src_arr[i]
-        xd, yd, zd = dst_arr[i]
+        xs, ys, zs = src_list[i]
+        xd, yd, zd = dst_list[i]
         rows_a.append([1.0, 0.0, 0.0, 0.0, sgn * zs, -sgn * ys, xs])
         rows_a.append([0.0, 1.0, 0.0, -sgn * zs, 0.0, sgn * xs, ys])
         rows_a.append([0.0, 0.0, 1.0, sgn * ys, -sgn * xs, 0.0, zs])
         rows_l.extend([xd - xs, yd - ys, zd - zs])
 
-    mat_a = np.asarray(rows_a, dtype=float)
-    vec_l = np.asarray(rows_l, dtype=float)
-    sol, _, _, _ = np.linalg.lstsq(mat_a, vec_l, rcond=None)
+    sol = solve_least_squares(rows_a, rows_l)
 
-    dm = float(sol[6])
+    dm = sol[6]
     scale = 1.0 + dm
-    ex = float(sol[3]) / scale
-    ey = float(sol[4]) / scale
-    ez = float(sol[5]) / scale
+    ex = sol[3] / scale
+    ey = sol[4] / scale
+    ez = sol[5] / scale
 
     param = SevenParam(
-        dx=float(sol[0]),
-        dy=float(sol[1]),
-        dz=float(sol[2]),
+        dx=sol[0],
+        dy=sol[1],
+        dz=sol[2],
         rx=ex * RAD_TO_ARCSEC,
         ry=ey * RAD_TO_ARCSEC,
         rz=ez * RAD_TO_ARCSEC,
@@ -429,6 +480,8 @@ def solve_seven_param(
         exact_rotation=exact_rotation,
     )
     if exact_rotation:
-        param = _refine_seven_param_exact(src_arr[idx_used], dst_arr[idx_used], param)
+        src_used = [src_list[i] for i in idx_used]
+        dst_used = [dst_list[i] for i in idx_used]
+        param = _refine_seven_param_exact(src_used, dst_used, param)
 
-    return param, _build_report_3d(src_arr, dst_arr, param, mask)
+    return param, _build_report_3d(src_list, dst_list, param, mask)

@@ -46,19 +46,30 @@ class PageMeridian(QWidget):
         self.scheme_bar = scheme_bar
         self._records: list[dict[str, object]] = []
         self._filtered: list[dict[str, object]] = []
-        self._load_data()
+        self._loaded = False
         self._build_ui()
-        self.filter_records("")
 
-    def _load_data(self) -> None:
+    def _ensure_loaded(self) -> None:
+        """首次展示或检索时按需加载全国中央子午线 JSON，降低主程序冷启动耗时与内存。"""
+        if self._loaded:
+            return
         json_path = get_resource_path("data/central_meridian_cn.json")
         if json_path.exists():
             self._records = json.loads(json_path.read_text(encoding="utf-8"))
+        self._loaded = True
+        self._grp_meridian.setTitle(f"全国省市中央子午线速查（共 {len(self._records)} 条记录）")
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self._loaded:
+            self._ensure_loaded()
+            self.filter_records(self.edt_search.text())
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
 
-        grp1 = QGroupBox(f"全国省市中央子午线速查（共 {len(self._records)} 条记录）")
+        grp1 = QGroupBox("全国省市中央子午线速查（按需加载）")
+        self._grp_meridian = grp1
         v1 = QVBoxLayout(grp1)
 
         search_row = QHBoxLayout()
@@ -135,14 +146,15 @@ class PageMeridian(QWidget):
         btn_wcopy.clicked.connect(self._copy_web_batch)
 
     def filter_records(self, keyword: str) -> None:
+        self._ensure_loaded()
         kw = keyword.strip().lower()
         if not kw:
-            self._filtered = self._records[:200]
+            self._filtered = self._records[:80]
         else:
             self._filtered = [
                 r for r in self._records
                 if kw in str(r["province"]).lower() or kw in str(r["city"]).lower()
-            ][:300]
+            ][:150]
 
         self.tbl.setRowCount(len(self._filtered))
         for idx, r in enumerate(self._filtered):

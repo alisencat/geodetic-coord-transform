@@ -33,7 +33,14 @@ from core import (
     wgs84_to_bd09,
     xyz_to_blh,
 )
-from io_handlers import SchemeStore
+from io_handlers import (
+    SchemeStore,
+    export_autocad_dxf,
+    export_cass11_dat,
+    export_kml,
+    resolve_export_points,
+    sniff_coordinate_text,
+)
 from ui import MainWindow
 
 
@@ -67,6 +74,24 @@ def run_self_check() -> int:
 
     wlat, wlon = bd09_to_wgs84(*wgs84_to_bd09(31.2304, 121.4737))
     assert abs(wlat - 31.2304) < 1e-8
+
+    # v2.0 外业嗅探与多软件导出自检（内存/临时目录）
+    import tempfile
+
+    demo_csv = (
+        "序号,点名,N,E,Z,B,L,H,解类型,描述\n"
+        "1,ZK32,,,,,,,,\n"
+        "2,ZK26,3245069.885,432478.318,3817.792, 29:19:16.27070, 89:18:17.57525,3786.716,RTK固定解,钻孔\n"
+    )
+    sr = sniff_coordinate_text(demo_csv, source_name="self_check.csv")
+    assert len(sr.points) == 1 and sr.skipped_empty == ["ZK32"] and sr.detected_l0 == 90.0
+    resolved = resolve_export_points(sr.points, zone_width=3, central_meridian=90.0)
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        assert export_cass11_dat(td_p / "c.dat", resolved) == 1
+        assert b"\xef\xbb\xbf" not in (td_p / "c.dat").read_bytes()
+        assert export_kml(td_p / "o.kml", resolved) == 1
+        assert export_autocad_dxf(td_p / "a.dxf", resolved) == 1
 
     # 10,000 点全链路性能压测
     sc = TransformScheme(
